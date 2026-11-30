@@ -1,6 +1,6 @@
 -- Nullgate's Blessings: the smart macro. One character macro ("NGBless") that casts the right
 -- blessing on your friendly target (your Oath of Light first on the tank, when it's running out), or tops up whoever in your plan needs it next when you have no
--- friendly target. The game doesn't let secure code see who your target is in combat, so the macro is
+-- friendly target (when nobody is under the Top Up time, the blessing of yours that runs out first). The game doesn't let secure code see who your target is in combat, so the macro is
 -- rewritten out of combat whenever your target, their blessings or the plan change; in combat it
 -- keeps what it had.
 local _, ns = ...
@@ -54,11 +54,14 @@ function Macro.Body(state)
     local clauses = {}
     local forTarget = Macro.CastName(Macro.SpellFor("target", state))
     if forTarget then clauses[#clauses + 1] = "[@target,help,nodead] " .. forTarget end
-    local next = state and ns.Plan.TopUp(state.targets, (ns.db.topUpMinutes or 10) * 60, state.oath)
+    -- Whoever needs topping up, else whichever of your blessings runs out next, so the macro always
+    -- shows a blessing from your plan.
+    local next = state and (ns.Plan.TopUp(state.targets, (ns.db.topUpMinutes or 10) * 60, state.oath)
+        or ns.Plan.TopUp(state.targets, math.huge))
     local topUp = next and next.units[1] and Macro.CastName(ns.Plan.Spell(next))
     if topUp then clauses[#clauses + 1] = "[@" .. next.units[1] .. "] " .. topUp end
     if #clauses == 0 then
-        -- Nothing to cast: keep the button showing your first leaning.
+        -- Nobody in your plan to bless: keep the button showing your first leaning.
         local lean = ns.Group.MyInfo().lean or {}
         local b = lean[1] and ns.Plan.Blessing(lean[1])
         local rank = b and ns.Engine.Rank(b.single, 99, ns.Group.IsKnown)

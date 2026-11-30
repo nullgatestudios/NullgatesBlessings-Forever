@@ -229,6 +229,17 @@ Fire("PLAYER_REGEN_ENABLED")
 Flush()
 OK(macros[1].body:find("[@target,help,nodead] " .. mightName, 1, true), "and catches up when combat ends")
 units.target, auras.target = nil, nil
+do -- everyone fresh, no target: the blessing of ours that runs out first, not the first leaning on ourselves
+    local saved = auras.party4
+    auras.party4 = { { NAMES[ns.Buttons.State().plan.Ironwall.Arrow], now + 2000, "player" } }
+    Fire("UNIT_AURA", "party4")
+    Flush()
+    OK(macros[1].body:find("[@party4] ", 1, true) and not macros[1].body:find("[@player]", 1, true),
+        "nothing under the Top Up time: the macro shows the blessing that runs out first (the hunter's)")
+    auras.party4 = saved
+    Fire("UNIT_AURA", "party4")
+    Flush()
+end
 
 -- --- Players too low for a blessing: Kings needs level 10 ------------------------------------
 units.target = { name = "Lowbie", class = "WARRIOR", level = 9 }

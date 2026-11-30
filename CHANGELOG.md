@@ -2,6 +2,12 @@
 
 All notable changes to Nullgate's Blessings - Forever.
 
+## [1.0.0-beta.16] - 2026-11-30
+
+### Fixed
+
+- **The smart macro no longer gets stuck on Might.** When you had no friendly target and none of your blessings was under the Top Up time, the macro showed your first leaning (Might for Protection and Retribution) and cast it on you. It now shows whichever of your planned blessings runs out first, on that player.
+
 ## [1.0.0-beta.15] - 2026-11-29
 
 ### New
