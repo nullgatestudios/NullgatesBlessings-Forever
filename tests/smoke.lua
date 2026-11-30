@@ -113,7 +113,7 @@ C_Item = { GetItemCount = function(id) return id == 21177 and symbols or 0 end }
 local auras = {} -- [unit] = { { name, expires, sourceUnit } }
 C_UnitAuras = { GetAuraDataByIndex = function(u, i)
     local a = auras[u] and auras[u][i]
-    return a and { name = a[1], expirationTime = a[2], sourceUnit = a[3] } or nil
+    return a and { name = a[1], expirationTime = a[2], sourceUnit = a[3], spellId = a[4], points = a[5], auraInstanceID = a[4] and i } or nil
 end }
 
 -- --- Load the files in .toc order -----------------------------------------------
@@ -443,6 +443,35 @@ ok, taken, mine = pcall(ns.Group.Blessings, "raid1", {}, 1600)
 OK(ok and taken.wisdom, "the refused read is caught even without the game's secret check")
 hidden = false
 C_UnitAuras.GetAuraDataByIndex = realRead
+
+-- --- Camp benefits ----------------------------------------------------------------------------------
+do
+    local lodestone, benefits = data.CAMP[1], data.CAMP_BENEFITS
+    names[lodestone.feature] = "Lodestone"
+    local saved = auras.party2
+    auras.party2 = { { "Boosted Attack Power", 0, nil, lodestone.aura } }
+    local _, _, _, camp = ns.Group.Blessings("party2", {}, now)
+    OK(camp.might == 90, "a Lodestone aura on a level 60 player: 90 attack power")
+    auras.party2 = { { "Boosted Attack Power", 0, nil, lodestone.aura, { 200 } } }
+    _, _, _, camp = ns.Group.Blessings("party2", {}, now)
+    OK(camp.might == 200, "the aura's own value wins when the game shares it")
+    OK(ns.Plan.Build().plan.Ironwall.Shiv ~= "might", "a camp benefit bigger than our best Might: we plan something else for the rogue")
+    local shivTarget
+    for _, t in ipairs(ns.Plan.Build().targets) do if t.label == "Shiv" then shivTarget = t end end
+    OK(not shivTarget or shivTarget.key ~= "might", "so the bar, Top Up and the macro don't cast Might on the rogue")
+    -- Only the visible "Camp Benefits" aura: its tooltip names the Lodestone.
+    auras.party2 = { { "Camp Benefits", now + 3600, nil, benefits } }
+    C_TooltipInfo = { GetUnitBuffByAuraInstanceID = function(u, id)
+        if u == "party2" and id == 1 then return { lines = { { leftText = "Camp Benefits" },
+            { leftText = "Gained the following camp benefits:  Lodestone: Melee Attack Power increased by 90." } } } end
+    end }
+    _, _, _, camp = ns.Group.Blessings("party2", {}, now)
+    OK(camp.might == 90 and camp.wisdom == nil, "Camp Benefits alone: the tooltip says which benefits")
+    C_TooltipInfo = nil
+    _, _, _, camp = ns.Group.Blessings("party2", {}, now)
+    OK(next(camp) == nil, "without a readable tooltip nothing is assumed")
+    auras.party2 = saved
+end
 
 -- --- Settings and /nbless check ---------------------------------------------------------------------
 SlashCmdList.NULLGATESBLESSINGS("config")

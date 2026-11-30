@@ -5,7 +5,9 @@
 -- list, skipping blessings already on the player from a paladin without the addon. Every combination
 -- is tried; the best gives each player their highest-wished blessings, then follows each paladin's
 -- leanings. Locks are applied first, then blessings paladins already have on the player are kept,
--- and everyone else plans around them.
+-- and everyone else plans around them. A camp benefit that stands in for a blessing (Lodestone for
+-- Might, Mana Well for Wisdom, Fish Bowl for Kings) takes that blessing's place unless the paladin's
+-- best rank for the player gives more.
 local _, ns = ...
 
 local Engine = {}
@@ -92,6 +94,43 @@ end
 function Engine.CanReceive(key, level, greater)
     local min = Engine.MinLevel(key, greater)
     return not (min and type(level) == "number" and level > 0 and level < min)
+end
+
+-- How much a camp benefit gives a player of `level` (camp: an entry of ns.CAMP).
+function Engine.CampAmount(camp, level)
+    if type(level) == "number" and level > 0 then
+        for _, step in ipairs(camp.steps or {}) do
+            if level < step[1] then return step[2] end
+        end
+    end
+    return camp.top
+end
+
+-- How much a paladin's blessing gives a player of `level`: the highest rank they know (known: the
+-- rank's position in the list, single or Greater) that reaches the player. nil = nothing reaches them.
+function Engine.Amount(key, level, greater, known)
+    for _, b in ipairs(ns.BLESSINGS or {}) do
+        if b.key == key then
+            local list = (greater and b.greater or b.single) or {}
+            local best
+            for i = 1, math.min(known or #list, #list) do
+                if type(level) ~= "number" or level <= 0 or list[i][2] <= level + 10 then best = list[i][4] end
+            end
+            return best
+        end
+    end
+end
+
+-- Whether a paladin's blessing would beat the player's camp benefit for it (camp: [key] = amount).
+-- ranks: [key] = { single, greater } positions of the paladin's highest known ranks, or nil when that
+-- paladin's addon doesn't say (then they're assumed to beat it).
+function Engine.BeatsCamp(key, camp, ranks, level, greater)
+    local have = camp and camp[key]
+    if not have then return true end
+    if ranks == nil then return true end
+    local r = ranks[key]
+    local amount = r and Engine.Amount(key, level, greater, greater and r[2] or r[1])
+    return amount ~= nil and amount > have
 end
 
 -- Drops the blessings a player of `level` is too low to receive.
@@ -188,10 +227,12 @@ function Engine.AssignPlayer(paladins, wish, taken, locked, current)
     return result
 end
 
--- The whole plan. paladins: as above (any order); players: { name, class, role, tank, spec, taken = set,
--- current = [paladin] = key, level, greater }; blessings the player is too low for (by level, Greater
--- ranks when greater) are left out, locks included; locks: [paladinName][playerName] = key; lists: the group's edited
--- lists ([listId] = list), or nil. Returns plan[paladinName][playerName] = key.
+-- The whole plan. paladins: as above (any order), plus ranks (see Engine.BeatsCamp); players: { name,
+-- class, role, tank, spec, taken = set, current = [paladin] = key, level, greater, camp = [key] = amount };
+-- blessings the player is too low for (by level, Greater ranks when greater) are left out, locks
+-- included, and so are blessings a paladin can't beat the player's camp benefit with; locks:
+-- [paladinName][playerName] = key; lists: the group's edited lists ([listId] = list), or nil. Returns
+-- plan[paladinName][playerName] = key.
 function Engine.Assign(paladins, players, locks, lists)
     local sorted = {}
     for _, p in ipairs(paladins) do sorted[#sorted + 1] = p end
@@ -199,14 +240,26 @@ function Engine.Assign(paladins, players, locks, lists)
     local plan = {}
     for _, p in ipairs(sorted) do plan[p.name] = {} end
     for _, player in ipairs(players) do
+        local pals = sorted
+        if player.camp and next(player.camp) then
+            pals = {}
+            for i, p in ipairs(sorted) do
+                local known = {}
+                for key in pairs(p.known) do
+                    if Engine.BeatsCamp(key, player.camp, p.ranks, player.level, player.greater) then known[key] = true end
+                end
+                pals[i] = { name = p.name, lean = p.lean, known = known }
+            end
+        end
         local locked = {}
         for _, p in ipairs(sorted) do
             local key = locks and locks[p.name] and locks[p.name][player.name]
-            if key and Engine.CanReceive(key, player.level, player.greater) then locked[p.name] = key end
+            if key and Engine.CanReceive(key, player.level, player.greater)
+                and Engine.BeatsCamp(key, player.camp, p.ranks, player.level, player.greater) then locked[p.name] = key end
         end
         local wish = Engine.ForLevel(Engine.Wishes(player.class, player.role, player.tank, player.spec, lists),
             player.level, player.greater)
-        for name, key in pairs(Engine.AssignPlayer(sorted, wish, player.taken, locked, player.current)) do plan[name][player.name] = key end
+        for name, key in pairs(Engine.AssignPlayer(pals, wish, player.taken, locked, player.current)) do plan[name][player.name] = key end
     end
     return plan
 end
@@ -240,9 +293,10 @@ function Engine.Rank(ranks, level, isKnown)
 end
 
 -- --- Sync messages -------------------------------------------------------------------
--- Hello (each paladin's own state): "H;k=might,wisdom;l=might,kings;ka=devotion;al=devotion;tm=Bob;nt=Ann;lk=Bob:kings"
+-- Hello (each paladin's own state): "H;k=might,wisdom;l=might,kings;ka=devotion;al=devotion;tm=Bob;nt=Ann;lk=Bob:kings;r=might:7.2"
 --   k known blessings, l leanings, ka known auras, al aura leanings, tm marked tanks, nt marked
---   not-tanks, lk this paladin's own locks (player:blessing).
+--   not-tanks, lk this paladin's own locks (player:blessing), r highest known ranks (blessing:single.greater,
+--   their positions in the rank lists; to compare with camp benefits).
 -- Leader locks (leader or assistant only): "LS;Pal:Player:kings,Pal2:Player2:might"
 
 local function Join(list) return table.concat(list or {}, ",") end
@@ -257,9 +311,12 @@ function Engine.EncodeHello(info)
     local locks = {}
     for player, key in pairs(info.locks or {}) do locks[#locks + 1] = player .. ":" .. key end
     table.sort(locks)
+    local ranks = {}
+    for key, r in pairs(info.ranks or {}) do ranks[#ranks + 1] = key .. ":" .. r[1] .. "." .. r[2] end
+    table.sort(ranks)
     return "H;k=" .. Join(SetToList(info.known)) .. ";l=" .. Join(info.lean) .. ";ka=" .. Join(SetToList(info.knownAuras))
         .. ";al=" .. Join(info.auraLean) .. ";tm=" .. Join(SetToList(info.tanks)) .. ";nt=" .. Join(SetToList(info.notTanks))
-        .. ";lk=" .. table.concat(locks, ",")
+        .. ";lk=" .. table.concat(locks, ",") .. ";r=" .. table.concat(ranks, ",")
 end
 
 local function Split(text)
@@ -284,8 +341,18 @@ function Engine.DecodeHello(message)
         local player, key = pair:match("^(.-):(%a+)$")
         if player then locks[player] = key end
     end
+    -- ranks stays nil when the sender's addon is older and doesn't send them.
+    local ranks
+    if fields.r then
+        ranks = {}
+        for _, item in ipairs(Split(fields.r)) do
+            local key, single, greater = item:match("^(%a+):(%d+)%.(%d+)$")
+            if key then ranks[key] = { tonumber(single), tonumber(greater) } end
+        end
+    end
     return { known = ToSet(Split(fields.k)), lean = Split(fields.l), knownAuras = ToSet(Split(fields.ka)),
-             auraLean = Split(fields.al), tanks = ToSet(Split(fields.tm)), notTanks = ToSet(Split(fields.nt)), locks = locks }
+             auraLean = Split(fields.al), tanks = ToSet(Split(fields.tm)), notTanks = ToSet(Split(fields.nt)), locks = locks,
+             ranks = ranks }
 end
 
 -- locks: [paladin][player] = key.

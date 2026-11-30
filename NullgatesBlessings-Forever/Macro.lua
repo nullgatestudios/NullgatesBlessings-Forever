@@ -17,7 +17,7 @@ Macro.CastName = K.CastName
 
 -- The blessing spell to cast on a unit: your planned one when they're in the plan (the Greater
 -- Blessing for their class in a raid), else the best one from their class list that they don't
--- already have from someone else and that you know.
+-- already have from someone else (or better from a camp) and that you know.
 function Macro.SpellFor(unit, state)
     if not (UnitExists(unit) and UnitIsPlayer(unit) and UnitCanAssist("player", unit)) then return nil end
     local name, level = UnitName(unit), UnitLevel(unit) or 1
@@ -36,12 +36,13 @@ function Macro.SpellFor(unit, state)
     end
     local _, class = UnitClass(unit)
     local now = GetTime()
-    local taken, mine = ns.Group.Blessings(unit, {}, now)
+    local taken, mine, _, camp = ns.Group.Blessings(unit, {}, now)
     local _, lists = ns.Group.ListSource(ns.Group.Members())
     local tank = UnitGroupRolesAssigned and UnitGroupRolesAssigned(unit) == "TANK"
-    local known = ns.Group.MyInfo().known
+    local info = ns.Group.MyInfo()
     for _, key in ipairs(ns.Engine.Wishes(class, "NONE", tank, ns.Group.Spec(name), lists)) do
-        if known[key] and (mine[key] or not taken[key]) and ns.Engine.CanReceive(key, level) then
+        if info.known[key] and (mine[key] or not taken[key]) and ns.Engine.CanReceive(key, level)
+            and ns.Engine.BeatsCamp(key, camp, info.ranks, level) then
             return ns.Plan.Spell({ key = key, level = level })
         end
     end

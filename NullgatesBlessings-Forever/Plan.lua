@@ -51,8 +51,8 @@ function Plan.Build()
 
     local info = {}
     for _, m in ipairs(members) do
-        local taken, mine, current = ns.Group.Blessings(m.unit, addonNames, now)
-        info[m.name] = { member = m, taken = taken, mine = mine, current = current, tank = ns.Group.IsTank(m, tanks, notTanks) }
+        local taken, mine, current, camp = ns.Group.Blessings(m.unit, addonNames, now)
+        info[m.name] = { member = m, taken = taken, mine = mine, current = current, camp = camp, tank = ns.Group.IsTank(m, tanks, notTanks) }
     end
 
     local players, columns = {}, {}
@@ -92,14 +92,26 @@ function Plan.Build()
             for _, m in ipairs(byClass[class]) do
                 if type(m.level) == "number" and m.level > 0 and (not lowest or m.level < lowest) then lowest = m.level end
             end
+            -- A camp benefit stands in for a Greater Blessing only when the whole class has it (the least any
+            -- of them gets counts).
+            local camp = {}
+            for _, c in ipairs(ns.CAMP or {}) do
+                local least
+                for _, m in ipairs(byClass[class]) do
+                    local amount = info[m.name].camp[c.key]
+                    if not amount then least = nil; break end
+                    least = math.min(least or amount, amount)
+                end
+                camp[c.key] = least
+            end
             players[#players + 1] = { name = class, class = class, role = "NONE", taken = taken, current = current,
-                                      level = lowest, greater = true }
+                                      level = lowest, greater = true, camp = camp }
             columns[#columns + 1] = { name = class, class = class, members = byClass[class] }
         end
     else
         for _, m in ipairs(members) do
             players[#players + 1] = { name = m.name, class = m.class, role = m.role, spec = m.spec, tank = info[m.name].tank, taken = info[m.name].taken,
-                                      current = info[m.name].current, level = m.level }
+                                      current = info[m.name].current, level = m.level, camp = info[m.name].camp }
             columns[#columns + 1] = { name = m.name, class = m.class, members = { m } }
         end
     end

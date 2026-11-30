@@ -96,11 +96,11 @@ local ReadAura = K.ReadAura
 Group.ReadAura = ReadAura
 
 -- The last full read of each unit, used while the game hides its auras.
-local lastRead = {} -- [unit] = { name, at, taken, mine, current }
+local lastRead = {} -- [unit] = { name, at, taken, mine, current, camp }
 
 local function LastRead(unit, now)
     local last, name = lastRead[unit], UnitName(unit)
-    local taken, mine, current = {}, {}, {}
+    local taken, mine, current, camp = {}, {}, {}, {}
     if last and not IsSecret(name) and last.name == name then
         for key in pairs(last.taken) do taken[key] = true end
         for key, left in pairs(last.mine) do
@@ -108,21 +108,83 @@ local function LastRead(unit, now)
             if left > 0 then mine[key] = left end
         end
         for pal, key in pairs(last.current) do current[pal] = key end
+        for key, amount in pairs(last.camp) do camp[key] = amount end
     end
-    return taken, mine, current
+    return taken, mine, current, camp
+end
+
+-- --- Camp benefits -------------------------------------------------------------------------
+-- Forever's camps give buffs that stand in for blessings (ns.CAMP). Each is a hidden aura; players see
+-- one "Camp Benefits" aura that lists them.
+local campByAura
+local function CampByAura()
+    if not campByAura then
+        campByAura = {}
+        for _, c in ipairs(ns.CAMP or {}) do campByAura[c.aura] = c end
+    end
+    return campByAura
+end
+
+-- How much a camp aura gives: the aura's own value when the game shares it, else the amount for the
+-- player's level.
+local function CampValue(c, a, level)
+    local points = a and a.points
+    local v = type(points) == "table" and points[1]
+    if type(v) == "number" and not IsSecret(v) and v > 0 then return v end
+    return ns.Engine.CampAmount(c, level)
+end
+
+-- Your own hidden camp auras.
+local function PlayerCamp(camp, level)
+    local get = C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID
+    if not get then return end
+    for _, c in ipairs(ns.CAMP or {}) do
+        if not camp[c.key] then
+            local ok, a = pcall(get, c.aura)
+            if ok and type(a) == "table" then camp[c.key] = CampValue(c, a, level) end
+        end
+    end
+end
+
+-- The benefits a visible "Camp Benefits" aura lists in its tooltip ("Lodestone: Melee Attack Power
+-- increased by 90."), found by the camp feature's name; the amount is the one for the player's level.
+local function CampFromTooltip(unit, a, level, camp)
+    local info = C_TooltipInfo
+    if not (info and info.GetUnitBuffByAuraInstanceID and a.auraInstanceID) or IsSecret(a.auraInstanceID) then return end
+    local ok, data = pcall(info.GetUnitBuffByAuraInstanceID, unit, a.auraInstanceID, "HELPFUL")
+    if not ok or type(data) ~= "table" or type(data.lines) ~= "table" then return end
+    local parts = {}
+    for _, line in ipairs(data.lines) do
+        local text = line.leftText
+        if type(text) == "string" and not IsSecret(text) then parts[#parts + 1] = text end
+    end
+    local text = table.concat(parts, "\n")
+    for _, c in ipairs(ns.CAMP or {}) do
+        local name = Group.SpellName(c.feature)
+        if not camp[c.key] and type(name) == "string" and not IsSecret(name) and text:find(name, 1, true) then
+            camp[c.key] = ns.Engine.CampAmount(c, level)
+        end
+    end
 end
 
 -- The blessings on a unit: taken = set of keys cast by paladins not in `addonNames`; mine =
 -- [key] = seconds left on blessings you cast; current = [paladin] = key for you and the paladins in
--- `addonNames`. While the game hides the unit's auras, the last full read is used.
+-- `addonNames`; camp = [key] = amount of the camp benefits standing in for a blessing. While the game
+-- hides the unit's auras, the last full read is used.
 function Group.Blessings(unit, addonNames, now)
-    local taken, mine, current, map, me = {}, {}, {}, NameToKey(), Group.Me()
+    local taken, mine, current, camp, map, me = {}, {}, {}, {}, NameToKey(), Group.Me()
+    local byAura, benefits = CampByAura(), nil
+    local level = UnitLevel(unit)
+    if IsSecret(level) then level = nil end
     for i = 1, 40 do
         local a = ReadAura(unit, i)
         if a == nil then break end
         if a == false then return LastRead(unit, now) end
         local name, expires, caster = a.name, a.expirationTime, a.sourceUnit
         local key = name and map[name]
+        local c = a.spellId and byAura[a.spellId]
+        if c then camp[c.key] = CampValue(c, a, level) end
+        if a.spellId and a.spellId == ns.CAMP_BENEFITS then benefits = a end
         if key then
             local casterName = caster and UnitName(caster)
             if IsSecret(casterName) then casterName = nil end
@@ -136,9 +198,13 @@ function Group.Blessings(unit, addonNames, now)
             end
         end
     end
+    if benefits then
+        if UnitIsUnit(unit, "player") then PlayerCamp(camp, level) end
+        if not next(camp) then CampFromTooltip(unit, benefits, level, camp) end
+    end
     local name = UnitName(unit)
-    lastRead[unit] = { name = not IsSecret(name) and name or nil, at = now, taken = taken, mine = mine, current = current }
-    return taken, mine, current
+    lastRead[unit] = { name = not IsSecret(name) and name or nil, at = now, taken = taken, mine = mine, current = current, camp = camp }
+    return taken, mine, current, camp
 end
 
 -- Seconds left on your own aura `spellID` on a unit (math.huge when it doesn't run out), 0 when it
@@ -163,9 +229,13 @@ end
 
 function Group.MyInfo()
     local db = ns.db
-    local known, knownAuras = {}, {}
+    local known, knownAuras, ranks = {}, {}, {}
     for _, b in ipairs(ns.BLESSINGS) do
-        for _, r in ipairs(b.single) do if Group.IsKnown(r[1]) then known[b.key] = true end end
+        -- ranks: positions of your highest known single and Greater ranks (compared with camp benefits)
+        local single, greater = 0, 0
+        for i, r in ipairs(b.single) do if Group.IsKnown(r[1]) then known[b.key] = true; single = i end end
+        for i, r in ipairs(b.greater or {}) do if Group.IsKnown(r[1]) then greater = i end end
+        if known[b.key] then ranks[b.key] = { single, greater } end
     end
     for _, a in ipairs(ns.AURAS) do
         for _, r in ipairs(a.ranks) do if Group.IsKnown(r[1]) then knownAuras[a.key] = true end end
@@ -178,7 +248,7 @@ function Group.MyInfo()
     local myRole = UnitGroupRolesAssigned and UnitGroupRolesAssigned("player") or "NONE"
     if db.tanks[me] == nil and myRole == "NONE" and Group.MyTree() == 2 then tanks[me] = true end
     return { known = known, lean = db.lean or ns.Engine.DefaultLean(Group.MyTree()), knownAuras = knownAuras,
-             auraLean = db.auraLean, tanks = tanks, notTanks = notTanks, locks = db.locks }
+             auraLean = db.auraLean, tanks = tanks, notTanks = notTanks, locks = db.locks, ranks = ranks }
 end
 
 -- The paladins in the group running the addon (you included), for the engine.
@@ -189,11 +259,13 @@ function Group.Paladins(members)
     local _, myClass = UnitClass("player")
     if myClass == "PALADIN" then
         local info = Group.MyInfo()
-        list[#list + 1] = { name = me, known = info.known, lean = info.lean, knownAuras = info.knownAuras, auraLean = info.auraLean }
+        list[#list + 1] = { name = me, known = info.known, lean = info.lean, knownAuras = info.knownAuras, auraLean = info.auraLean,
+                            ranks = info.ranks }
     end
     for name, info in pairs(peers) do
         if inGroup[name] == "PALADIN" and name ~= me then
-            list[#list + 1] = { name = name, known = info.known, lean = info.lean, knownAuras = info.knownAuras, auraLean = info.auraLean }
+            list[#list + 1] = { name = name, known = info.known, lean = info.lean, knownAuras = info.knownAuras, auraLean = info.auraLean,
+                                ranks = info.ranks }
         end
     end
     return list

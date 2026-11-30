@@ -2,6 +2,20 @@
 
 All notable changes to Nullgate's Blessings - Forever.
 
+## [1.0.0-beta.15] - 2026-11-29
+
+### New
+
+- **Camp benefits count.** In WoW Forever some camp features stand in for a blessing: the Lodestone for Might, the Mana Well for Wisdom and the Fish Bowl for Kings. The game won't let a player have both. When a player's camp benefit gives more than your best rank of that blessing would, the plan gives them a different blessing. The bar, Top Up and the smart macro follow the plan.
+- When your blessing gives more, nothing changes, and casting it replaces the weaker camp benefit.
+- In a raid, a camp benefit replaces a Greater Blessing only when the whole class has it.
+
+### Good to know
+
+- Paladins share their highest blessing ranks, so every copy of the addon makes the same plan. Until everyone in the group has updated, the addon assumes paladins on an older version can beat any camp benefit.
+- A camp benefit is worth less the lower the player's level. Kings (10%) always beats the Fish Bowl (8%), so the Fish Bowl only matters when no paladin knows Kings.
+- `/nbless check` lists the camp benefits it can see on each group member. If one is missing in game, please send the report.
+
 ## [1.0.0-beta.14] - 2026-11-27
 
 ### Changed

@@ -92,13 +92,20 @@ function Check.Run()
             local name, caster = a.name, a.sourceUnit
             if name and (name:find("Bless", 1, true) or name:find("Salvation", 1, true)) then
                 auras[#auras + 1] = name .. " from " .. tostring(caster and UnitName(caster))
+            elseif a.spellId == ns.CAMP_BENEFITS or (name and name:find("^Boosted")) then
+                auras[#auras + 1] = tostring(name) .. " (" .. tostring(a.spellId) .. ")"
             end
         end
-        local taken, mine = ns.Group.Blessings(m.unit, {}, now)
+        local taken, mine, _, camp = ns.Group.Blessings(m.unit, {}, now)
+        local campText = {}
+        for _, c in ipairs(ns.CAMP or {}) do
+            if camp[c.key] then campText[#campText + 1] = c.key .. " " .. camp[c.key] end
+        end
         local tank = ns.Group.IsTank(m, tanks, notTanks)
-        Log(string.format("%s (%s %s): role %s, spec %s, main tank %s, tank %s, list %s | %s | taken %s, yours %s", tostring(m.name),
+        Log(string.format("%s (%s %s): role %s, spec %s, main tank %s, tank %s, list %s | %s | taken %s, yours %s, camp %s", tostring(m.name),
             tostring(m.class), tostring(m.unit), tostring(m.role), tostring(m.spec), tostring(m.mainTank), tostring(tank),
-            ns.Engine.ListFor(m.class, m.spec, m.role, tank), #auras > 0 and table.concat(auras, "; ") or "no blessings", Keys(taken), Keys(mine)))
+            ns.Engine.ListFor(m.class, m.spec, m.role, tank), #auras > 0 and table.concat(auras, "; ") or "no blessings", Keys(taken), Keys(mine),
+            #campText > 0 and table.concat(campText, ", ") or "none"))
     end
     local peers = {}
     for name, p in pairs(ns.Group.peers) do peers[#peers + 1] = name .. " (" .. Keys(p.known) .. ")" end

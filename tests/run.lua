@@ -160,15 +160,41 @@ local function IsKnown(id) return known[id] == true end
 EQ(E.Rank(might.single, 60, IsKnown)[2], 60, "a level 60 gets the top rank")
 EQ(E.Rank(might.single, 25, IsKnown)[2], 32, "a level 25 gets the rank learned at 32 (up to 10 above)")
 
+-- --- Camp benefits (Lodestone for Might, Mana Well for Wisdom, Fish Bowl for Kings) -----------------
+local lodestone = ns.CAMP[1]
+EQ(lodestone.key, "might", "the Lodestone stands in for Might")
+EQ(E.CampAmount(lodestone, 30), 32, "Lodestone at level 30: 32 attack power")
+EQ(E.CampAmount(lodestone, 60), 90, "at level 60: 90")
+EQ(E.Amount("might", 30, false, 3), 40, "rank 3 Might gives a level 30 player 40")
+EQ(E.Amount("might", 25, false, 7), 61, "rank 7 known: a level 25 player gets the rank learned at 32")
+EQ(E.BeatsCamp("might", { might = 32 }, { might = { 3, 0 } }, 30), true, "rank 3 Might (40) beats the Lodestone at 30 (32)")
+EQ(E.BeatsCamp("might", { might = 49 }, { might = { 3, 0 } }, 40), false, "but not the Lodestone at 40 (49)")
+EQ(E.BeatsCamp("might", { might = 49 }, nil, 40), true, "a paladin whose addon doesn't send ranks is assumed to beat it")
+EQ(E.BeatsCamp("kings", { kings = 8 }, { kings = { 1, 0 } }, 60), true, "Kings (10%) beats the Fish Bowl (8%)")
+EQ(E.BeatsCamp("might", { might = 90 }, { might = { 7, 0 } }, 60, true), false, "no Greater Might known: the camp wins in a raid")
+EQ(E.BeatsCamp("wisdom", { might = 90 }, { might = { 1, 0 } }, 60), true, "a camp benefit for another blessing changes nothing")
+local lowPal = { name = "Ironwall", known = ALL, lean = E.DefaultLean(2), ranks = { might = { 3, 0 }, wisdom = { 2, 0 }, kings = { 1, 0 } } }
+plan = E.Assign({ lowPal }, { { name = "Shiv", class = "ROGUE", level = 40, camp = { might = 49 } } }, {})
+EQ(plan.Ironwall.Shiv, "kings", "the Lodestone beats our Might: the rogue gets Kings instead")
+plan = E.Assign({ lowPal }, { { name = "Shiv", class = "ROGUE", level = 30, camp = { might = 32 } } }, {})
+EQ(plan.Ironwall.Shiv, "might", "our Might beats a weaker Lodestone: Might stays")
+plan = E.Assign({ lowPal }, { { name = "Shiv", class = "ROGUE", level = 40, camp = { might = 49 } } }, { Ironwall = { Shiv = "might" } })
+EQ(plan.Ironwall.Shiv, "kings", "a lock on Might gives way to a better camp benefit")
+plan = E.Assign({ lowPal }, { { name = "Shiv", class = "ROGUE", level = 40, camp = { might = 49 }, current = { Ironwall = "might" } } }, {})
+EQ(plan.Ironwall.Shiv, "kings", "and so does our Might already on them")
+
 -- --- Sync messages -------------------------------------------------------------------------------
 local msg = E.EncodeHello({ known = Set("might", "kings"), lean = { "might", "kings" }, knownAuras = Set("devotion"),
     auraLean = { "devotion" }, tanks = Set("Ironwall"), locks = { Shiv = "kings" } })
-EQ(msg, "H;k=kings,might;l=might,kings;ka=devotion;al=devotion;tm=Ironwall;nt=;lk=Shiv:kings", "the hello message")
+EQ(msg, "H;k=kings,might;l=might,kings;ka=devotion;al=devotion;tm=Ironwall;nt=;lk=Shiv:kings;r=", "the hello message")
 local info = E.DecodeHello(msg)
 EQ(info.known.kings and info.known.might and info.lean[1] == "might" and info.tanks.Ironwall and info.locks.Shiv == "kings", true,
     "decodes back")
 EQ(E.DecodeHello("garbage"), nil, "anything else is ignored")
 EQ(next(E.DecodeHello("H;k=;l=;ka=;al=;tm=;nt=;lk=").known), nil, "an empty hello decodes to empty sets")
+EQ(E.DecodeHello("H;k=;l=;ka=;al=;tm=;nt=;lk=").ranks, nil, "a hello from an older addon has no ranks")
+info = E.DecodeHello(E.EncodeHello({ known = Set("might"), ranks = { might = { 3, 0 }, kings = { 1, 1 } } }))
+EQ(info.ranks.might[1] == 3 and info.ranks.might[2] == 0 and info.ranks.kings[2] == 1, true, "highest ranks travel in the hello")
 local ls = E.EncodeLeaderLocks({ Ironwall = { Shiv = "kings" }, Brightmend = { Frosty = "light" } })
 EQ(ls, "LS;Brightmend:Frosty:light,Ironwall:Shiv:kings", "the leader lock message")
 local back = E.DecodeLeaderLocks(ls)
